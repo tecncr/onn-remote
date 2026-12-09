@@ -1,0 +1,184 @@
+"""Switch the system bluetoothd between LE-only and its normal config.
+
+Why: with classic Bluetooth (BR/EDR) enabled, an Android TV box sees the
+computer as a dual-mode device and tries to connect over BR/EDR, which
+fails ("Something went wrong"). In LE-only mode with bluetoothd's privacy
+mode on, the computer advertises from a rotating resolvable private
+address, so the box treats it as a fresh LE-only device and pairs over BLE.
+
+The override is a systemd drop-in that starts bluetoothd with a copy of
+main.conf (ControllerMode = le, Privacy = device). By default the drop-in
+lives in /run, so a reboot undoes it.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+MAIN_CONF = "/etc/bluetooth/main.conf"
+# Must live in /etc/bluetooth: SELinux stops bluetoothd reading it elsewhere.
+LE_CONF = "/etc/bluetooth/main-le.conf"
+DROPIN_NAME = "onn-remote-le.conf"
+RUNTIME_DROPIN_DIR = "/run/systemd/system/bluetooth.service.d"
+PERSISTENT_DROPIN_DIR = "/etc/systemd/system/bluetooth.service.d"
+BLUETOOTHD_CANDIDATES = ("/usr/libexec/bluetooth/bluetoothd",
+                         "/usr/lib/bluetooth/bluetoothd",
+                         "/usr/sbin/bluetoothd")
+
+
+def bluetoothd_execstart():
+    try:
+        return subprocess.run(
+            ["systemctl", "show", "bluetooth", "-p", "ExecStart", "--value"],
+            capture_output=True, text=True, check=False).stdout
+    except FileNotFoundError:
+        return ""
+
+
+def le_mode_active():
+    return LE_CONF in bluetoothd_execstart()
+
+
+def bluetoothd_path():
+    m = re.search(r"path=(\S+bluetoothd)\b", bluetoothd_execstart())
+    if m and os.path.exists(m.group(1)):
+        return m.group(1)
+    for p in BLUETOOTHD_CANDIDATES:
+        if os.path.exists(p):
+            return p
+    return BLUETOOTHD_CANDIDATES[0]
+
+
+def set_conf_key(lines, key, value):
+    """Set `key = value` in [General], replacing a commented default if
+    there is one."""
+    lines = list(lines)
+    pattern = re.compile(rf"^\s*#?\s*{re.escape(key)}\s*=")
+    for i, line in enumerate(lines):
+        if pattern.match(line):
+            lines[i] = f"{key} = {value}"
+            return lines
+    idx = next((i for i, l in enumerate(lines) if l.strip() == "[General]"),
+               None)
+    if idx is None:
+        return ["[General]", f"{key} = {value}", ""] + lines
+    lines.insert(idx + 1, f"{key} = {value}")
+    return lines
+
+
+def make_le_conf(main_conf_text):
+    lines = main_conf_text.splitlines()
+    lines = set_conf_key(lines, "ControllerMode", "le")
+    lines = set_conf_key(lines, "Privacy", "device")
+    return "\n".join(lines) + "\n"
+
+
+def dropin_text(bluetoothd):
+    return ("# Written by onn-remote: run bluetoothd LE-only with privacy.\n"
+            "# Remove with: onn-remote le-mode off\n"
+            "[Service]\nExecStart=\n"
+            f"ExecStart={bluetoothd} -f {LE_CONF}\n")
+
+
+def clear_manual_static_addr():
+    """Undo a static address set by hand with btmgmt. bluetoothd doesn't
+    know about it and then stops answering GATT requests."""
+    if not shutil.which("btmgmt"):
+        return
+    info = subprocess.run(["btmgmt", "info"], capture_output=True,
+                          text=True).stdout
+    current = next((l for l in info.splitlines() if "current settings" in l),
+                   "")
+    if "static-addr" in current:
+        for cmd in (["power", "off"], ["static-addr", "00:00:00:00:00:00"]):
+            subprocess.run(["btmgmt"] + cmd, capture_output=True)
+
+
+def _sudo_reexec(state, persist):
+    pkg_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    argv = ["sudo", "env", f"PYTHONPATH={pkg_parent}", sys.executable,
+            "-m", "onn_remote", "le-mode", state]
+    if persist:
+        argv.append("--persist")
+    os.execvp("sudo", argv)
+
+
+def _remove_dropins():
+    for d in (RUNTIME_DROPIN_DIR, PERSISTENT_DROPIN_DIR):
+        p = os.path.join(d, DROPIN_NAME)
+        if os.path.exists(p):
+            os.remove(p)
+
+
+def le_mode(state, persist=False):
+    if os.geteuid() != 0:
+        _sudo_reexec(state, persist)
+
+    if state == "on":
+        was_active = le_mode_active()
+        try:
+            with open(MAIN_CONF) as f:
+                base = f.read()
+        except FileNotFoundError:
+            base = ""
+        new_conf = make_le_conf(base)
+        try:
+            with open(LE_CONF) as f:
+                unchanged = f.read() == new_conf
+        except FileNotFoundError:
+            unchanged = False
+        with open(LE_CONF, "w") as f:
+            f.write(new_conf)
+        os.chmod(LE_CONF, 0o644)
+        if shutil.which("restorecon"):
+            subprocess.run(["restorecon", LE_CONF], check=False)
+
+        target = PERSISTENT_DROPIN_DIR if persist else RUNTIME_DROPIN_DIR
+        _remove_dropins()
+        os.makedirs(target, exist_ok=True)
+        with open(os.path.join(target, DROPIN_NAME), "w") as f:
+            f.write(dropin_text(bluetoothd_path()))
+        subprocess.run(["systemctl", "daemon-reload"], check=True)
+
+        if was_active and unchanged:
+            print("bluetoothd is already LE-only; nothing to restart.")
+        else:
+            clear_manual_static_addr()
+            subprocess.run(["systemctl", "restart", "bluetooth"], check=True)
+            time.sleep(2)
+            print("bluetoothd restarted in LE-only mode (with privacy).")
+        print("Classic Bluetooth devices (headphones, etc.) won't connect until "
+              "you run: onn-remote le-mode off"
+              + ("" if persist else "\n(A reboot also restores normal mode.)"))
+    else:
+        _remove_dropins()
+        subprocess.run(["systemctl", "daemon-reload"], check=True)
+        clear_manual_static_addr()
+        subprocess.run(["systemctl", "restart", "bluetooth"], check=True)
+        if os.path.exists(LE_CONF):
+            os.remove(LE_CONF)
+        print("bluetoothd restored to its normal configuration.")
+
+
+def status():
+    print("LE-only mode:", "on" if le_mode_active() else "off")
+    try:
+        import dbus
+        bus = dbus.SystemBus()
+        om = dbus.Interface(bus.get_object("org.bluez", "/"),
+                            "org.freedesktop.DBus.ObjectManager")
+        for path, ifaces in sorted(om.GetManagedObjects().items()):
+            a = ifaces.get("org.bluez.Adapter1")
+            if a:
+                print(f"Adapter {path}: {a.get('Address')} "
+                      f"({a.get('AddressType')}), "
+                      f"powered={bool(a.get('Powered'))}")
+            d = ifaces.get("org.bluez.Device1")
+            if d and (d.get("Paired") or d.get("Connected")):
+                print(f"  {d.get('Address')}  {d.get('Alias')}: "
+                      f"paired={bool(d.get('Paired'))} "
+                      f"connected={bool(d.get('Connected'))}")
+    except Exception as e:  # noqa: BLE001 - status is best effort
+        print("BlueZ not reachable:", e)

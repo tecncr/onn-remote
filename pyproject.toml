@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "onn-remote"
+dynamic = ["version"]
+description = "Use a Linux computer as a Bluetooth LE remote for onn, Google TV and Android TV boxes"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Nicolas Castillo" }]
+requires-python = ">=3.9"
+# dbus-python and PyGObject are deliberately not listed: building them with
+# pip needs C toolchains and headers. Use the distribution packages
+# (python3-dbus, python3-gobject / python3-gi), e.g. with
+# `pipx install --system-site-packages .`
+dependencies = []
+keywords = ["bluetooth", "ble", "hid", "hogp", "remote", "android-tv", "google-tv", "onn", "bluez"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console :: Curses",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Hardware",
+]
+
+[project.urls]
+Homepage = "https://github.com/tecncr/onn-remote"
+Issues = "https://github.com/tecncr/onn-remote/issues"
+
+[project.scripts]
+onn-remote = "onn_remote.cli:main"
+
+[tool.setuptools]
+packages = ["onn_remote"]
+
+[tool.setuptools.dynamic]
+version = { attr = "onn_remote.__version__" }
