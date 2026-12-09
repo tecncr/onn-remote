@@ -1,8 +1,10 @@
 """Curses TUI: an on-screen remote (clickable), status panel and log."""
 import collections
 import curses
+import locale
 import os
 import sys
+import textwrap
 import time
 
 from gi.repository import GLib
@@ -61,6 +63,24 @@ LIVE_KEYS = {
 }
 
 
+# Single-column ASCII stand-ins for terminals without UTF-8.
+ASCII_TABLE = str.maketrans({
+    "╭": "+", "╮": "+", "╰": "+", "╯": "+", "─": "-", "│": "|",
+    "▲": "^", "▼": "v", "◀": "<", "▶": ">", "‖": "|", "■": "#",
+    "●": "*", "◐": "o", "○": "o", "›": ">", "▏": "_", "·": "-",
+    "✓": "+", "…": ".", "↑": "^", "↓": "v", "←": "<", "→": ">",
+    "⌫": "<", "⚠": "!",
+})
+
+PAIRING_STEPS = [
+    "1. Put the box in pairing mode. On the setup screen it searches by "
+    "itself; otherwise hold the pairing button on the box for 5-10 s "
+    "(or Settings > Remotes & Accessories > Pair accessory).",
+    "2. Select the newest 'Onn-Remote' on the TV.",
+    "3. Wait for 'keys live' here, then use the keys below.",
+]
+
+
 def layout_row(style, widths, left, inner):
     """X positions for one row of buttons inside the remote."""
     if style == "center":
@@ -94,6 +114,7 @@ class TUI:
         self.rects = {}
         self.redraw_pending = False
         self.scr = None
+        self.unicode = True
         self.c = collections.defaultdict(int)
         ctl.listeners.append(self.request_draw)
         ctl.prompt_fn = self.prompt
@@ -102,6 +123,11 @@ class TUI:
 
     def start(self):
         os.environ.setdefault("ESCDELAY", "25")
+        try:
+            locale.setlocale(locale.LC_ALL, "")
+        except locale.Error:
+            pass
+        self.unicode = "utf" in (locale.getpreferredencoding(False) or "").lower()
         self.scr = curses.initscr()
         curses.noecho()
         curses.cbreak()
@@ -174,6 +200,9 @@ class TUI:
 
     def _handle(self, k):
         if k == curses.KEY_RESIZE:
+            return
+        if k == "\x0c":  # Ctrl-L: full repaint
+            self.scr.clear()
             return
         if self.mode == "text":
             self._handle_text(k)
@@ -287,6 +316,8 @@ class TUI:
             limit = min(limit, maxw)
         if limit <= 0:
             return
+        if not self.unicode:
+            text = text.translate(ASCII_TABLE)
         try:
             self.scr.addstr(y, x, text[:limit], attr)
         except curses.error:
@@ -344,6 +375,15 @@ class TUI:
                 self.put(oy + row, x, label, c["hot"] if hot else c["btn"])
                 self.rects[bid] = (oy + row, x, len(label))
 
+    def _para(self, y, x, text, attr, width, max_lines):
+        """Draw wrapped text; returns the next free row."""
+        lines = textwrap.wrap(text, max(10, width - 1),
+                              subsequent_indent="   ")[:max_lines]
+        for line in lines:
+            self.put(y, x, line, attr, width)
+            y += 1
+        return y
+
     def _chip(self, y, x, text, attr):
         self.put(y, x, f" {text} ", attr)
         return x + len(text) + 3
@@ -356,12 +396,17 @@ class TUI:
         self.put(y, ox, "Bluetooth", c["dim"])
         if not ctl.bluez_up:
             self.put(y, ox + 11, "bluetoothd is not running", c["err"])
-        elif ctl.le_ok:
+        elif not ctl.adapter_path:
+            self.put(y, ox + 11, "no adapter yet", c["warn"], pw - 11)
+        elif ctl.le_state == "on":
             self.put(y, ox + 11, f"LE-only ✓  {ctl.adapter_addr}", c["ok"],
                      pw - 11)
+        elif ctl.le_state == "stale":
+            self.put(y, ox + 11, "LE-only, outdated: quit and run "
+                     "`onn-remote le-mode on`", c["warn"], pw - 11)
         else:
-            self.put(y, ox + 11, "classic ON: run `onn-remote le-mode on`",
-                     c["warn"], pw - 11)
+            self.put(y, ox + 11, "classic ON: quit and run "
+                     "`onn-remote le-mode on`", c["warn"], pw - 11)
         y += 1
         self.put(y, ox, "Advertise", c["dim"])
         if ctl.connected:
@@ -381,11 +426,20 @@ class TUI:
             if ctl.keys_live:
                 self._chip(y, x, "keys live", c["chip"])
             else:
-                self._chip(y, x, "waiting for box", c["chipwarn"])
+                self._chip(y, x, "setting up keys…", c["chipwarn"])
         else:
-            self.put(y, ox + 11, "waiting for the box to connect…", c["warn"],
-                     pw - 11)
+            self.put(y, ox + 11, "not connected", c["warn"], pw - 11)
         y += 2
+
+        if ctl.hint:
+            y = self._para(y, ox, "⚠ " + ctl.hint, c["warn"] | curses.A_BOLD,
+                           pw, 4) + 1
+        if not ctl.connected and ph - (y - oy) > 12:
+            self.put(y, ox, "HOW TO PAIR", c["accent"] | curses.A_BOLD)
+            y += 1
+            for step in PAIRING_STEPS:
+                y = self._para(y, ox, step, 0, pw, 3)
+            y += 1
 
         if self.show_help and ph - (y - oy) > len(HELP) + 4:
             self.put(y, ox, "KEYS", c["accent"] | curses.A_BOLD)

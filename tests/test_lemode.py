@@ -35,6 +35,12 @@ class MakeLeConfTest(unittest.TestCase):
                       out)
         self.assertIn("[Policy]", out)
 
+    def test_allows_just_works_repairing(self):
+        out = lemode.make_le_conf(STOCK).splitlines()
+        self.assertIn("JustWorksRepairing = always", out)
+        self.assertLess(out.index("JustWorksRepairing = always"),
+                        out.index("[Policy]"))
+
     def test_disables_gatt_client_in_gatt_section(self):
         out = lemode.make_le_conf(STOCK).splitlines()
         gatt = out.index("[GATT]")
@@ -51,8 +57,8 @@ class MakeLeConfTest(unittest.TestCase):
     def test_inserts_into_general_when_missing(self):
         out = lemode.make_le_conf("[General]\nName = box\n").splitlines()
         self.assertEqual(out[0], "[General]")
-        self.assertIn("ControllerMode = le", out[1:3])
-        self.assertIn("Privacy = device", out[1:3])
+        self.assertIn("ControllerMode = le", out[1:4])
+        self.assertIn("Privacy = device", out[1:4])
 
     def test_empty_config(self):
         out = lemode.make_le_conf("").splitlines()

@@ -20,3 +20,19 @@ All notable changes to this project are documented here. The format follows
   GATT client disabled (works around a BlueZ 5.88 crash), through a systemd
   drop-in.
 - `status` command, `--headless` mode and named-pipe (`--fifo`) scripting.
+- `doctor` command: checks Python modules, systemd, bluetoothd, BlueZ version,
+  rfkill, the adapter, LE-only mode and other running instances, with a fix
+  for each problem.
+- `reset` command: forgets paired boxes and regenerates the Bluetooth identity
+  so a box pairs again from scratch.
+- `install.sh`: installs the system packages it needs, an `onn-remote` command
+  and an app-menu entry.
+- Self-healing: turns the adapter back on, lifts rfkill soft blocks, waits for
+  adapters to appear, survives bluetoothd restarts, re-adds dropped
+  advertisements.
+- LE-only mode allows Just Works re-pairing, detects configs from older
+  versions and offers to refresh them, and falls back to `pkexec` without
+  `sudo`.
+- TUI: pairing instructions, warnings with what to do next, ASCII fallback for
+  non-UTF-8 terminals, Ctrl-L redraw. Only one copy runs at a time, and on quit
+  it offers to restore normal Bluetooth.

@@ -3,11 +3,17 @@
 Start with:
 
 ```sh
-onn-remote status
+onn-remote doctor
 ```
 
-It shows whether LE-only mode is on, which adapter is in use and which devices
-are paired or connected.
+It checks Python modules, BlueZ, the adapter, rfkill blocks, LE-only mode and
+whether another copy is running, and prints a fix for each problem.
+`onn-remote status` shows the adapter and paired devices.
+
+Many problems sort themselves out: `onn-remote` turns the adapter back on,
+lifts rfkill soft blocks, waits for an unplugged adapter to come back,
+survives bluetoothd restarts and starts advertising again after the box
+disconnects.
 
 ## The box never finds "Onn-Remote"
 
@@ -48,24 +54,27 @@ Almost always one of these:
 - Some apps ignore keyboard arrows. Try `--dpad consumer`, which sends the
   D-pad as the same consumer-page codes the real remote uses.
 
-## Keys stopped working after upgrading onn-remote
+## Keys don't work, or stopped working after an upgrade
 
-The box caches the remote's HID report map when it pairs. If it paired with a
-version that served a broken map (0.1.0 development builds before the
-read-offset fix), it keeps using that copy. Pair it again as a **new** device:
+The box caches what it learned about the remote (such as its HID report map)
+when it pairs. To start over:
 
 ```sh
-onn-remote status                         # find the box's address
-bluetoothctl remove <box address>
-sudo systemctl stop bluetooth
-sudo rm /var/lib/bluetooth/<adapter address>/identity   # new identity key
-sudo systemctl start bluetooth
-onn-remote
+onn-remote reset
 ```
 
-Then start pairing on the box (hold its pairing button) and select the newest
-*Onn-Remote*. A new identity key makes the box treat the computer as a
-different remote, so it reads the report map again.
+It forgets the boxes this computer paired with (and any other paired devices
+you pick), then gives the computer a new Bluetooth identity, so the box treats
+it as a brand-new remote. Then run `onn-remote`, put the box in pairing mode
+(hold its pairing button) and select the newest *Onn-Remote*.
+
+## The box loops on "Something went wrong" when pairing again
+
+When a box that's already paired is put in pairing mode, it pairs again. BlueZ
+refuses that by default (`JustWorksRepairing = never`) and the box keeps
+retrying. LE-only mode sets `JustWorksRepairing = always`. If you set it up
+with an older version, `onn-remote` offers to refresh it at startup, or run
+`onn-remote le-mode on`.
 
 ## bluetoothd crashes when the box connects
 

@@ -64,11 +64,23 @@ until a replacement arrives, or for good.
 
 ## Install
 
-Run it straight from a clone, with no install step:
+The easy way:
 
 ```sh
 git clone https://github.com/tecncr/onn-remote.git
 cd onn-remote
+./install.sh
+```
+
+`install.sh` checks for the Python D-Bus/GObject packages (and offers to
+install them with your package manager), adds an `onn-remote` command to
+`~/.local/bin`, puts an **onn remote** entry in your app menu, and runs
+`onn-remote doctor` to check that everything is in place.
+`./install.sh --uninstall` removes the command and the menu entry.
+
+You can also run it straight from the clone, with no install step:
+
+```sh
 python3 -m onn_remote
 ```
 
@@ -83,7 +95,9 @@ onn-remote
 ## Quick start: pairing from the setup screen
 
 1. Turn on the TV box. After a factory reset it stops at **"Pair your remote"**.
-2. On the computer, run `onn-remote` (or `python3 -m onn_remote`).
+2. On the computer, run `onn-remote` (or `python3 -m onn_remote`, or **onn
+   remote** from the app menu). If something is off, `onn-remote doctor`
+   says what and how to fix it.
 3. When it asks to switch bluetoothd to **LE-only mode**, answer `Y`. This
    needs your sudo password and lasts until you reboot or run
    `onn-remote le-mode off`.
@@ -94,12 +108,16 @@ onn-remote
    shows **keys live**, press keys in the terminal to control the TV.
 
 Later the box reconnects on its own whenever `onn-remote` is running, as long as
-LE-only mode is on.
+LE-only mode is on. `onn-remote` also recovers by itself if Bluetooth is turned
+off or blocked, the adapter is unplugged and plugged back in, or bluetoothd
+restarts.
 
 ## Usage
 
 ```
 onn-remote                  start the remote (TUI)
+onn-remote doctor           check that everything needed is in place
+onn-remote reset            forget paired boxes and pair again from scratch
 onn-remote le-mode on       switch bluetoothd to LE-only (until reboot)
 onn-remote le-mode on --persist   ...and keep it across reboots
 onn-remote le-mode off      restore normal Bluetooth (headphones, etc.)
@@ -134,6 +152,7 @@ The full button reference, with the HID codes behind each one, is in
 | `p` | Power | `L` | Long-press the next button |
 | `t` | Type a line of text | `i` | Live typing (Esc to leave) |
 | `?` | Toggle help | `q` | Quit |
+| Ctrl-L | Redraw the screen | | |
 
 ## Why LE-only mode?
 
@@ -143,10 +162,11 @@ address, Android tries to connect over classic Bluetooth. No remote is listening
 there, so the box shows **"Something went wrong"** and keeps retrying.
 
 `onn-remote le-mode on` starts bluetoothd with `ControllerMode = le`,
-`Privacy = device` and `[GATT] Client = false`, through a systemd drop-in plus
-a copy of `main.conf`. It doesn't edit your `main.conf`. The last setting
-keeps bluetoothd from reading the box's own GATT services, which crashes
-BlueZ 5.88 with this box. The computer then advertises as an LE-only device
+`Privacy = device`, `JustWorksRepairing = always` and `[GATT] Client = false`,
+through a systemd drop-in plus a copy of `main.conf`. It doesn't edit your
+`main.conf`. The re-pairing setting lets a box that's already paired pair
+again (BlueZ refuses by default). The GATT setting keeps bluetoothd from
+reading the box's own services, which crashes BlueZ 5.88 with this box. The computer then advertises as an LE-only device
 from a private random address, which is how real remotes behave. While it's on,
 classic devices such as headphones can't connect. `onn-remote le-mode off` (or
 a reboot, unless you used `--persist`) puts everything back.
@@ -155,7 +175,7 @@ a reboot, unless you used `--persist`) puts everything back.
 
 ## Troubleshooting
 
-Short version:
+Short version: run **`onn-remote doctor`** first.
 
 - **The box never finds "Onn-Remote"**: check that `onn-remote status` says
   `LE-only mode: on`, hold the box's pairing button again, and move the laptop
@@ -164,10 +184,9 @@ Short version:
   the box remembers an earlier failed attempt. See
   [docs/troubleshooting.md](docs/troubleshooting.md).
 - **It pairs, but keys do nothing**: wait for **keys live** in the status panel.
-  If the box paired with an older version of `onn-remote`, it may have cached
-  a broken key descriptor, so pair it again as a new device (see the
-  troubleshooting guide). The guide also covers capturing Bluetooth traffic
-  with `btmon`.
+  If it doesn't appear (the TUI warns after 20 seconds), quit and run
+  **`onn-remote reset`**, then pair again. The troubleshooting guide also
+  covers capturing Bluetooth traffic with `btmon`.
 
 ## Compatibility
 
@@ -194,7 +213,10 @@ The code is split into small modules:
 | `onn_remote/hid.py` | Report descriptor, buttons, text typing (pure Python) |
 | `onn_remote/gatt.py` | BlueZ D-Bus objects: GATT services, advertisement, pairing agent |
 | `onn_remote/controller.py` | Registration with BlueZ, connection tracking, key sending |
-| `onn_remote/lemode.py` | bluetoothd LE-only switch |
+| `onn_remote/lemode.py` | bluetoothd LE-only switch and identity reset |
+| `onn_remote/doctor.py` | `onn-remote doctor` checks |
+| `onn_remote/system.py` | rfkill, BlueZ version, sudo/pkexec |
+| `onn_remote/state.py` | single-instance lock, remembered boxes |
 | `onn_remote/tui.py` | Curses interface |
 | `onn_remote/fifo.py` | Named-pipe control |
 

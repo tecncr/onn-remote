@@ -10,12 +10,14 @@ The override is a systemd drop-in that starts bluetoothd with a copy of
 main.conf (ControllerMode = le, Privacy = device). By default the drop-in
 lives in /run, so a reboot undoes it.
 """
+import glob
 import os
 import re
 import shutil
 import subprocess
-import sys
 import time
+
+from . import system
 
 MAIN_CONF = "/etc/bluetooth/main.conf"
 # Must live in /etc/bluetooth: SELinux stops bluetoothd reading it elsewhere.
@@ -39,6 +41,36 @@ def bluetoothd_execstart():
 
 def le_mode_active():
     return LE_CONF in bluetoothd_execstart()
+
+
+def read_text(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def conf_is_current(le_conf_text, main_conf_text):
+    """Whether an existing LE config matches what this version writes."""
+    if le_conf_text is None:
+        return False
+    return le_conf_text == make_le_conf(main_conf_text or "")
+
+
+def le_mode_state():
+    """'off', 'on', or 'stale' (LE-only, but set up by an older version and
+    missing current fixes)."""
+    if not le_mode_active():
+        return "off"
+    if not conf_is_current(read_text(LE_CONF), read_text(MAIN_CONF)):
+        return "stale"
+    dropin = next((os.path.join(d, DROPIN_NAME)
+                   for d in (RUNTIME_DROPIN_DIR, PERSISTENT_DROPIN_DIR)
+                   if os.path.exists(os.path.join(d, DROPIN_NAME))), None)
+    if dropin and "ExecStartPre" not in (read_text(dropin) or ""):
+        return "stale"
+    return "on"
 
 
 def bluetoothd_path():
@@ -82,6 +114,10 @@ def make_le_conf(main_conf_text):
     lines = main_conf_text.splitlines()
     lines = set_conf_key(lines, "ControllerMode", "le")
     lines = set_conf_key(lines, "Privacy", "device")
+    # Let a box that is already bonded pair again (it does that when you put
+    # it in pairing mode). BlueZ's default, "never", silently rejects it and
+    # the box loops on "Something went wrong".
+    lines = set_conf_key(lines, "JustWorksRepairing", "always")
     # We only act as a GATT server. bluetoothd's GATT client would discover
     # the box's own services on connect, and some boxes send a Read By Type
     # response that crashes bluetoothd 5.88 (SIGFPE in read_by_type_cb).
@@ -113,15 +149,6 @@ def clear_manual_static_addr():
             subprocess.run(["btmgmt"] + cmd, capture_output=True)
 
 
-def _sudo_reexec(state, persist):
-    pkg_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    argv = ["sudo", "env", f"PYTHONPATH={pkg_parent}", sys.executable,
-            "-m", "onn_remote", "le-mode", state]
-    if persist:
-        argv.append("--persist")
-    os.execvp("sudo", argv)
-
-
 def _remove_dropins():
     for d in (RUNTIME_DROPIN_DIR, PERSISTENT_DROPIN_DIR):
         p = os.path.join(d, DROPIN_NAME)
@@ -129,9 +156,17 @@ def _remove_dropins():
             os.remove(p)
 
 
+def restart_bluetoothd():
+    subprocess.run(["systemctl", "stop", "bluetooth"], check=True)
+    if shutil.which("btmgmt"):
+        subprocess.run(["btmgmt", "power", "off"], capture_output=True)
+    subprocess.run(["systemctl", "start", "bluetooth"], check=True)
+    time.sleep(2)
+
+
 def le_mode(state, persist=False):
     if os.geteuid() != 0:
-        _sudo_reexec(state, persist)
+        system.exec_as_root("le-mode", state, *(["--persist"] if persist else []))
 
     if state == "on":
         was_active = le_mode_active()
@@ -163,11 +198,7 @@ def le_mode(state, persist=False):
             print("bluetoothd is already LE-only; nothing to restart.")
         else:
             clear_manual_static_addr()
-            subprocess.run(["systemctl", "stop", "bluetooth"], check=True)
-            if shutil.which("btmgmt"):
-                subprocess.run(["btmgmt", "power", "off"], capture_output=True)
-            subprocess.run(["systemctl", "start", "bluetooth"], check=True)
-            time.sleep(2)
+            restart_bluetoothd()
             print("bluetoothd restarted in LE-only mode (with privacy).")
         print("Classic Bluetooth devices (headphones, etc.) won't connect until "
               "you run: onn-remote le-mode off"
@@ -182,8 +213,32 @@ def le_mode(state, persist=False):
         print("bluetoothd restored to its normal configuration.")
 
 
+def regenerate_identity():
+    """Give bluetoothd a new identity resolving key (needs root).
+
+    A box that paired before keeps whatever it cached about the remote (such
+    as its HID report map). With a new IRK it can't recognise the computer
+    any more and pairs with it as a brand-new remote.
+    """
+    removed = 0
+    subprocess.run(["systemctl", "stop", "bluetooth"], check=True)
+    try:
+        for path in glob.glob("/var/lib/bluetooth/*/identity"):
+            os.remove(path)
+            removed += 1
+    finally:
+        if shutil.which("btmgmt"):
+            subprocess.run(["btmgmt", "power", "off"], capture_output=True)
+        subprocess.run(["systemctl", "start", "bluetooth"], check=True)
+        time.sleep(2)
+    return removed
+
+
 def status():
-    print("LE-only mode:", "on" if le_mode_active() else "off")
+    print("LE-only mode:", {"on": "on", "off": "off",
+                            "stale": "on (outdated config: run "
+                                     "`onn-remote le-mode on` to refresh)"}
+          [le_mode_state()])
     try:
         import dbus
         bus = dbus.SystemBus()

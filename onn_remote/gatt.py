@@ -227,10 +227,12 @@ def build_application(bus, on_notify_change=None):
 
 
 class Advertisement(dbus.service.Object):
-    def __init__(self, bus, name, appearance=APPEARANCE_KEYBOARD):
+    def __init__(self, bus, name, appearance=APPEARANCE_KEYBOARD,
+                 on_release=None):
         self.path = ADV_PATH
         self.name = name
         self.appearance = appearance
+        self.on_release = on_release
         super().__init__(bus, self.path)
 
     def props(self):
@@ -253,7 +255,8 @@ class Advertisement(dbus.service.Object):
 
     @dbus.service.method(ADV_IFACE)
     def Release(self):
-        pass
+        if self.on_release:
+            self.on_release()
 
 
 class Agent(dbus.service.Object):
