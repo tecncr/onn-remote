@@ -364,10 +364,10 @@ class TUI:
                      c["warn"], pw - 11)
         y += 1
         self.put(y, ox, "Advertise", c["dim"])
-        if ctl.advertising:
-            self.put(y, ox + 11, f"● as '{ctl.name}'", c["ok"])
-        elif ctl.connected:
+        if ctl.connected:
             self.put(y, ox + 11, "paused while connected", c["dim"])
+        elif ctl.advertising:
+            self.put(y, ox + 11, f"● as '{ctl.name}'", c["ok"])
         else:
             self.put(y, ox + 11, "○ not advertising", c["warn"])
         y += 1

@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format follows
   volume/mute, channel, guide, media keys), with long-press support.
 - Text entry: send a whole string, or live-typing mode.
 - Curses TUI with a clickable on-screen remote, status panel and log.
-- `le-mode on|off [--persist]` to run bluetoothd LE-only with privacy, through
-  a systemd drop-in.
+- `le-mode on|off [--persist]` to run bluetoothd LE-only with privacy and its
+  GATT client disabled (works around a BlueZ 5.88 crash), through a systemd
+  drop-in.
 - `status` command, `--headless` mode and named-pipe (`--fifo`) scripting.

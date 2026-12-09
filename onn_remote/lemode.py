@@ -51,20 +51,30 @@ def bluetoothd_path():
     return BLUETOOTHD_CANDIDATES[0]
 
 
-def set_conf_key(lines, key, value):
-    """Set `key = value` in [General], replacing a commented default if
-    there is one."""
+def set_conf_key(lines, key, value, section="General"):
+    """Set `key = value` in [section], replacing a commented default there
+    if there is one, otherwise adding it (and the section) as needed."""
     lines = list(lines)
     pattern = re.compile(rf"^\s*#?\s*{re.escape(key)}\s*=")
+    current = None
+    start = end = None
     for i, line in enumerate(lines):
-        if pattern.match(line):
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            current = stripped[1:-1]
+            if current == section:
+                start = i
+            elif start is not None and end is None:
+                end = i
+            continue
+        if current == section and pattern.match(line):
             lines[i] = f"{key} = {value}"
             return lines
-    idx = next((i for i, l in enumerate(lines) if l.strip() == "[General]"),
-               None)
-    if idx is None:
-        return ["[General]", f"{key} = {value}", ""] + lines
-    lines.insert(idx + 1, f"{key} = {value}")
+    if start is None:
+        if lines and lines[-1].strip():
+            lines.append("")
+        return lines + [f"[{section}]", f"{key} = {value}"]
+    lines.insert(start + 1, f"{key} = {value}")
     return lines
 
 
@@ -72,13 +82,20 @@ def make_le_conf(main_conf_text):
     lines = main_conf_text.splitlines()
     lines = set_conf_key(lines, "ControllerMode", "le")
     lines = set_conf_key(lines, "Privacy", "device")
+    # We only act as a GATT server. bluetoothd's GATT client would discover
+    # the box's own services on connect, and some boxes send a Read By Type
+    # response that crashes bluetoothd 5.88 (SIGFPE in read_by_type_cb).
+    lines = set_conf_key(lines, "Client", "false", section="GATT")
     return "\n".join(lines) + "\n"
 
 
-def dropin_text(bluetoothd):
+def dropin_text(bluetoothd, btmgmt=None):
+    # Privacy can only be enabled while the adapter is powered off. After a
+    # crash the adapter stays powered, so power it off before starting.
+    pre = f"ExecStartPre=-{btmgmt} power off\n" if btmgmt else ""
     return ("# Written by onn-remote: run bluetoothd LE-only with privacy.\n"
             "# Remove with: onn-remote le-mode off\n"
-            "[Service]\nExecStart=\n"
+            "[Service]\n" + pre + "ExecStart=\n"
             f"ExecStart={bluetoothd} -f {LE_CONF}\n")
 
 
@@ -139,14 +156,17 @@ def le_mode(state, persist=False):
         _remove_dropins()
         os.makedirs(target, exist_ok=True)
         with open(os.path.join(target, DROPIN_NAME), "w") as f:
-            f.write(dropin_text(bluetoothd_path()))
+            f.write(dropin_text(bluetoothd_path(), shutil.which("btmgmt")))
         subprocess.run(["systemctl", "daemon-reload"], check=True)
 
         if was_active and unchanged:
             print("bluetoothd is already LE-only; nothing to restart.")
         else:
             clear_manual_static_addr()
-            subprocess.run(["systemctl", "restart", "bluetooth"], check=True)
+            subprocess.run(["systemctl", "stop", "bluetooth"], check=True)
+            if shutil.which("btmgmt"):
+                subprocess.run(["btmgmt", "power", "off"], capture_output=True)
+            subprocess.run(["systemctl", "start", "bluetooth"], check=True)
             time.sleep(2)
             print("bluetoothd restarted in LE-only mode (with privacy).")
         print("Classic Bluetooth devices (headphones, etc.) won't connect until "

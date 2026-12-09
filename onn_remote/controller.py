@@ -170,6 +170,9 @@ class Controller:
 
         def err(e):
             self.adv_pending = False
+            if e.get_dbus_name() == "org.bluez.Error.AlreadyExists":
+                self.advertising = True
+                return
             self.log(f"Advertising failed: {e}")
         self.adv_mgr.RegisterAdvertisement(ADV_PATH, {}, reply_handler=ok,
                                            error_handler=err)
@@ -192,7 +195,8 @@ class Controller:
         self.connected = bool(props.get("Connected"))
         self.paired = bool(props.get("Paired"))
         if self.connected:
-            self.advertising = False
+            # BlueZ keeps the advertisement registered while connected; the
+            # controller just stops sending it. Don't touch `advertising`.
             self.log(f"Connected: {self.device_name}")
 
     def _ours(self, path):

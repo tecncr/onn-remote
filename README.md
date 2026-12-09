@@ -142,9 +142,11 @@ When the box finds a remote that also supports classic Bluetooth at the same
 address, Android tries to connect over classic Bluetooth. No remote is listening
 there, so the box shows **"Something went wrong"** and keeps retrying.
 
-`onn-remote le-mode on` starts bluetoothd with `ControllerMode = le` and
-`Privacy = device`, through a systemd drop-in plus a copy of `main.conf`. It
-doesn't edit your `main.conf`. The computer then advertises as an LE-only device
+`onn-remote le-mode on` starts bluetoothd with `ControllerMode = le`,
+`Privacy = device` and `[GATT] Client = false`, through a systemd drop-in plus
+a copy of `main.conf`. It doesn't edit your `main.conf`. The last setting
+keeps bluetoothd from reading the box's own GATT services, which crashes
+BlueZ 5.88 with this box. The computer then advertises as an LE-only device
 from a private random address, which is how real remotes behave. While it's on,
 classic devices such as headphones can't connect. `onn-remote le-mode off` (or
 a reboot, unless you used `--persist`) puts everything back.
@@ -162,14 +164,16 @@ Short version:
   the box remembers an earlier failed attempt. See
   [docs/troubleshooting.md](docs/troubleshooting.md).
 - **It pairs, but keys do nothing**: wait for **keys live** in the status panel.
-  If it never shows up, see the troubleshooting guide, which covers capturing
-  Bluetooth traffic with `btmon`.
+  If the box paired with an older version of `onn-remote`, it may have cached
+  a broken key descriptor, so pair it again as a new device (see the
+  troubleshooting guide). The guide also covers capturing Bluetooth traffic
+  with `btmon`.
 
 ## Compatibility
 
 | Box | Status |
 |---|---|
-| onn 4K Streaming Box (2023, Google TV) | Discovery and pairing from the setup screen tested |
+| onn 4K Streaming Box (2023, Google TV) | ✅ Pairs from the setup screen; key presses verified |
 | Other Google TV / Android TV boxes | Should work; they use the same Android HOGP stack. Reports welcome |
 
 Tested hosts: Fedora 45 with BlueZ 5.88 and a Realtek adapter.

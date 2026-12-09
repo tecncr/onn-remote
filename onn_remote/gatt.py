@@ -29,6 +29,14 @@ def uuid16(short):
     return f"0000{short:04x}-0000-1000-8000-00805f9b34fb"
 
 
+def read_slice(value, options):
+    """Honor BlueZ's `offset` read option. Long values such as the HID
+    report map are read in chunks (ATT Read Blob); ignoring the offset makes
+    the box receive the first chunk over and over."""
+    offset = int(options.get("offset", 0)) if options else 0
+    return dbus.Array(bytes(value)[offset:], signature="y")
+
+
 class InvalidArgs(dbus.exceptions.DBusException):
     _dbus_error_name = "org.freedesktop.DBus.Error.InvalidArgs"
 
@@ -114,7 +122,7 @@ class Characteristic(dbus.service.Object):
 
     @dbus.service.method(CHRC_IFACE, in_signature="a{sv}", out_signature="ay")
     def ReadValue(self, options):
-        return dbus.Array(self.value, signature="y")
+        return read_slice(self.value, options)
 
     @dbus.service.method(CHRC_IFACE, in_signature="aya{sv}")
     def WriteValue(self, value, options):
@@ -172,7 +180,7 @@ class Descriptor(dbus.service.Object):
 
     @dbus.service.method(DESC_IFACE, in_signature="a{sv}", out_signature="ay")
     def ReadValue(self, options):
-        return dbus.Array(self.value, signature="y")
+        return read_slice(self.value, options)
 
 
 def build_application(bus, on_notify_change=None):

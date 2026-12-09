@@ -106,19 +106,35 @@ written down here so nobody has to repeat them.
    a fresh LE-only device, and bluetoothd's ATT server stays bound to the
    identity address the kernel uses for the connection, so GATT works.
 
-`onn-remote le-mode on` applies option 4. It also clears any static address
+5. **bluetoothd crashing on connect.** With LE working, bluetoothd 5.88 died
+   with SIGFPE in `read_by_type_cb` as soon as the box connected. bluetoothd
+   also acts as a GATT *client* and discovers the box's own services, and a
+   reply from the box makes it divide by zero. A remote only needs the GATT
+   server, so `[GATT] Client = false` avoids the crash.
+6. **Keys "live" but nothing happens.** The box subscribed, and the reports
+   went out, but the TV ignored them: the report map is longer than one ATT
+   packet, the box reads it with *Read Blob* at increasing offsets, and the
+   first version of `onn-remote` ignored BlueZ's `offset` read option. The box
+   got the first 22 bytes over and over. Android caches the report map per
+   bonded device, so fixing the code wasn't enough. The box had to pair again
+   as a new device (see [troubleshooting](troubleshooting.md)).
+
+`onn-remote le-mode on` applies options 4 and 5. It also clears any static address
 left over from a manual attempt like option 3, because that address would
 bring back the GATT problem.
 
 ## What `le-mode on` changes on your system
 
 - Writes `/etc/bluetooth/main-le.conf`: a copy of `/etc/bluetooth/main.conf`
-  with `ControllerMode = le` and `Privacy = device`. The file has to live in
+  with `ControllerMode = le`, `Privacy = device` and, in `[GATT]`,
+  `Client = false`. The file has to live in
   `/etc/bluetooth`, because SELinux stops bluetoothd from reading a config
   elsewhere.
 - Writes the drop-in `/run/systemd/system/bluetooth.service.d/onn-remote-le.conf`
   (or the same path under `/etc` with `--persist`). It points bluetoothd's
-  `ExecStart` at that file.
+  `ExecStart` at that file and powers the adapter off before bluetoothd
+  starts (`ExecStartPre=-btmgmt power off`). Privacy can only be enabled while
+  the adapter is off, and after a crash it stays powered.
 - Runs `systemctl daemon-reload` and restarts `bluetooth.service`.
 
 `le-mode off` removes both files and restarts bluetoothd. Your `main.conf` is

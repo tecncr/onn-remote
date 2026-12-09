@@ -17,6 +17,10 @@ STOCK = """\
 
 [Policy]
 #AutoEnable=true
+
+[GATT]
+# This enables the GATT client functionally
+#Client = true
 """
 
 
@@ -30,6 +34,19 @@ class MakeLeConfTest(unittest.TestCase):
         self.assertIn("# discoverable, and Network Privacy Mode for scanning.",
                       out)
         self.assertIn("[Policy]", out)
+
+    def test_disables_gatt_client_in_gatt_section(self):
+        out = lemode.make_le_conf(STOCK).splitlines()
+        gatt = out.index("[GATT]")
+        self.assertIn("Client = false", out[gatt:])
+        self.assertNotIn("#Client = true", out)
+        self.assertEqual(out.count("Client = false"), 1)
+
+    def test_adds_gatt_section_when_missing(self):
+        out = lemode.make_le_conf("[General]\n").splitlines()
+        gatt = out.index("[GATT]")
+        self.assertEqual(out[gatt + 1], "Client = false")
+        self.assertLess(out.index("ControllerMode = le"), gatt)
 
     def test_inserts_into_general_when_missing(self):
         out = lemode.make_le_conf("[General]\nName = box\n").splitlines()
@@ -49,8 +66,10 @@ class MakeLeConfTest(unittest.TestCase):
         self.assertIn("Privacy = device", out)
 
     def test_dropin_points_to_le_conf(self):
-        text = lemode.dropin_text("/usr/libexec/bluetooth/bluetoothd")
+        text = lemode.dropin_text("/usr/libexec/bluetooth/bluetoothd",
+                                  "/usr/bin/btmgmt")
         self.assertIn("ExecStart=\n", text)
+        self.assertIn("ExecStartPre=-/usr/bin/btmgmt power off", text)
         self.assertIn(f"-f {lemode.LE_CONF}", text)
 
 

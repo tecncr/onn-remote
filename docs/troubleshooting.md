@@ -48,6 +48,34 @@ Almost always one of these:
 - Some apps ignore keyboard arrows. Try `--dpad consumer`, which sends the
   D-pad as the same consumer-page codes the real remote uses.
 
+## Keys stopped working after upgrading onn-remote
+
+The box caches the remote's HID report map when it pairs. If it paired with a
+version that served a broken map (0.1.0 development builds before the
+read-offset fix), it keeps using that copy. Pair it again as a **new** device:
+
+```sh
+onn-remote status                         # find the box's address
+bluetoothctl remove <box address>
+sudo systemctl stop bluetooth
+sudo rm /var/lib/bluetooth/<adapter address>/identity   # new identity key
+sudo systemctl start bluetooth
+onn-remote
+```
+
+Then start pairing on the box (hold its pairing button) and select the newest
+*Onn-Remote*. A new identity key makes the box treat the computer as a
+different remote, so it reads the report map again.
+
+## bluetoothd crashes when the box connects
+
+`journalctl -u bluetooth` shows `code=dumped, status=8/FPE` and
+`coredumpctl info` points at `read_by_type_cb`. This is a BlueZ bug triggered
+while bluetoothd reads the box's own GATT services. `onn-remote le-mode on`
+disables bluetoothd's GATT client (`[GATT] Client = false`), which avoids it.
+If you set up LE mode with an older version, run `onn-remote le-mode on`
+again to refresh the config.
+
 ## A box asks for a PIN / passkey
 
 Start with `--io-cap KeyboardOnly`. When the TV shows a 6-digit code, the TUI
